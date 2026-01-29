@@ -1,0 +1,149 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:ital,opsz,wght@0,6..12,200..1000;1,6..12,200..1000&display=swap');
+
+
+body {
+  margin: 0;
+  background-color: #000;
+  color: #fff;
+  font-family: "Nunito Sans", sans-serif;
+  font-size: 13px;
+  line-height: 1.5em;
+  overscroll-behavior: none;
+}
+
+a {
+  color: rgb(35, 134, 216);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button {
+  cursor: pointer;
+  text-transform: uppercase;
+}
+
+#project-title {
+  text-align: center;
+  font-size: large;
+  line-height: 1.2em;
+
+}
+
+
+#progressContainer {
+  position: fixed;
+  bottom: 6em;
+  left: 10%;
+  width: 80%;
+  height: 20px;
+  background-color: hsla(0, 0%, 100%, 0.596);
+}
+
+#progressBar {
+  width: 0%;
+  height: 100%;
+  background-color: hsla(197, 94%, 45%, 0.596);
+  transition: width 0.3s ease-in-out;
+}
+
+#status {
+  position: fixed;
+  left: 50%;
+  bottom: 2.5em;
+  transform: translateX(-50%);
+  max-width: 90%;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.4em;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  display: none;
+  z-index: 2;
+}
+
+#status.error {
+  display: block;
+  background: rgba(148, 0, 0, 0.8);
+}
+
+#status.info {
+  display: block;
+}
+
+
+#info {
+  position: absolute;
+  top: 0px;
+  width: 100%;
+  padding: 10px;
+  box-sizing: border-box;
+  text-align: center;
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  pointer-events: none;
+  z-index: 1;
+  /* TODO Solve this in HTML */
+}
+
+a,
+button,
+input,
+select {
+  pointer-events: auto;
+}
+
+.lil-gui {
+  z-index: 2 !important;
+  /* TODO Solve this in HTML */
+}
+
+@media all and (max-width: 640px) {
+  .lil-gui.root {
+    right: auto;
+    top: auto;
+    max-height: 50%;
+    max-width: 80%;
+    bottom: 0;
+    left: 0;
+  }
+}
+
+#overlay {
+  position: absolute;
+  font-size: 16px;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.7);
+}
+
+#overlay button {
+  background: transparent;
+  border: 0;
+  border: 1px solid rgb(255, 255, 255);
+  border-radius: 4px;
+  color: #ffffff;
+  padding: 12px 18px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+#notSupported {
+  width: 50%;
+  margin: auto;
+  background-color: #f00;
+  margin-top: 20px;
+  padding: 10px;
+}
