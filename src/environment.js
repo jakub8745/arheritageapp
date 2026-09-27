@@ -1,25 +1,31 @@
 import * as THREE from "three";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 
-export function setupEnvironment(renderer, scene, envMapPath) {
+export function setupEnvironment(renderer, scene, envMapPath, onProgress) {
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   pmremGenerator.compileEquirectangularShader();
 
-  const envBasePath = envMapPath.substring(0, envMapPath.lastIndexOf("/") + 1);
-  const envFile = envMapPath.substring(envBasePath.length);
-
-  return new Promise((resolve) => {
-    new RGBELoader()
-      .setPath(envBasePath)
-      .load(envFile, (texture) => {
-        texture.mapping = THREE.EquirectangularReflectionMapping;
-
-        const envMap = pmremGenerator.fromEquirectangular(texture).texture;
-        texture.dispose();
+  return new Promise((resolve, reject) => {
+    new RGBELoader().load(
+      envMapPath,
+      (texture) => {
+        try {
+          texture.mapping = THREE.EquirectangularReflectionMapping;
+          const envMap = pmremGenerator.fromEquirectangular(texture).texture;
+          texture.dispose();
+          scene.environment = envMap;
+          resolve(envMap);
+        } catch (error) {
+          reject(error);
+        } finally {
+          pmremGenerator.dispose();
+        }
+      },
+      onProgress,
+      (error) => {
         pmremGenerator.dispose();
-
-        scene.environment = envMap;
-        resolve(envMap);
-      });
+        reject(error);
+      }
+    );
   });
 }

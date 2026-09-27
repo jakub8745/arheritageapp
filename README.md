@@ -1,32 +1,29 @@
-# heritageARapp
+# Heritage AR app
 
-app for bednarczyk walk
-It is a boilerplate for AR HERITAGE TOUR APP.
-
-credits for all threejs community + webGL + webXR
-
-full functionality of the app can be riched on android 90+ only, and on XR Browser on iOS, app is not working on XRviewer any more.
+WebXR augmented-reality heritage tour built with Three.js. It loads a GLB scene, lets visitors place its objects on detected surfaces, and can optionally synchronize placements through a WebSocket server.
 
 ## Development
 
-- Install dependencies once with `npm install`.
-- Start a dev server with hot reload using `npm run dev`.
-- Create a production build with `npm run build` and preview it locally via `npm run preview`.
-- During install a postinstall hook copies the BASIS transcoder into `public/basis`; run `npm run postinstall` manually if you ever need to refresh those files.
+1. Copy `.env.example` to `.env` and set any project-specific values.
+2. Install dependencies with `npm install`.
+3. Start the development server with `npm run dev`.
+4. Create a production build with `npm run build`, then preview it with `npm run preview`.
 
-## Environment Configuration
+For a phone on the same Wi-Fi, start the server with `npm run dev -- --host` and open the Network URL printed by Vite. For a private HTTPS preview over Tailscale, run:
 
-You can override runtime paths and endpoints via Vite env variables.
-Copy `.env.example` to `.env` and adjust as needed:
+```sh
+tailscale serve --https=8443 127.0.0.1:5173
+```
+
+Open the HTTPS URL it prints on the phone. If Vite reports that the Tailscale hostname is blocked, add it to `DEV_ALLOWED_HOSTS` in `.env` and restart Vite.
+
+## Environment configuration
 
 - `VITE_MODEL_PATH` - GLB path for AR content.
 - `VITE_ENV_MAP_PATH` - HDR environment map path.
 - `VITE_WS_URL` - WebSocket server URL.
 - `VITE_ENABLE_WS` - `true`/`false` toggle for shared space features.
 - `VITE_VIDEO_EXTENSION` - video file extension to prefer (e.g. `.mp4`).
+- `DEV_ALLOWED_HOSTS` - comma-separated hostnames allowed by the local Vite server, such as a Tailscale Serve hostname.
 
-## KTX2 Textures
-
-- GlTF assets that reference `.ktx2` textures are supported via Three.js `KTX2Loader`.
-- Place the optional BASIS transcoder files in `public/basis/` (handled automatically after `npm install`).
-- Ensure your `.gltf/.glb` files are built with KTX2-compressed textures to benefit from the smaller payloads.
+The `npm install` postinstall hook copies the BASIS transcoder into `public/basis`; run `npm run postinstall` to refresh those files. KTX2-compressed textures are supported through Three.js `KTX2Loader`.

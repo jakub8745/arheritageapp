@@ -1,37 +1,56 @@
-import * as THREE from 'three';
+import * as THREE from "three";
 
 export default class FadingObject3D extends THREE.Object3D {
-  constructor(Object3D) {
+  constructor(object) {
     super();
 
-    this.name = Object3D.name|| "Object3D_UNNKNOWN";
-    this.geometry = Object3D.geometry || new THREE.BoxBufferGeometry(1, 1, 1);
-
-    this.material = Object3D.material || new THREE.MeshStandardMaterial({
-      transparent: true, opacity: 1, color: 0xff00f0
-    });
-    this.fadeDuration = Object3D.userData.fadeDuration || 5000;
-    this.delayBeforeFade = Object3D.userData.delayBeforeFade || 30000;
+    this.name = object.name || "Object3D_UNKNOWN";
+    this.userData = object.userData || {};
+    this.fadeDuration = Math.max(1, this.userData.fadeDuration ?? 5000);
+    this.delayBeforeFade = Math.max(0, this.userData.delayBeforeFade ?? 30000);
     this.fadeTimeout = null;
-    this.makeFadeOut = false;
-    this.fadingInProgress = false;
     this.rafId = null;
-    this.userData = Object3D.userData || {};
+    this.fadingInProgress = false;
+    this._makeFadeOut = false;
+    this.materials = [];
 
+    object.traverse((child) => {
+      if (!child.isMesh || !child.material) return;
+
+      const cloneMaterial = (material) => {
+        const materialClone = material.clone();
+        this.materials.push({
+          material: materialClone,
+          opacity: material.opacity,
+          transparent: material.transparent,
+          depthWrite: material.depthWrite,
+        });
+        return materialClone;
+      };
+
+      child.material = Array.isArray(child.material)
+        ? child.material.map(cloneMaterial)
+        : cloneMaterial(child.material);
+    });
+
+    this.add(object);
   }
 
   set makeFadeOut(value) {
-
     if (value === this._makeFadeOut) return;
-    //
     this._makeFadeOut = value;
-    if (value) {
-      if (!this.fadingInProgress) {
-        this.visible = true;
-        this.material.opacity = 1;
 
-        this.delayFadeOut();
-      }
+    if (value) {
+      this.cancelFade();
+      this.visible = true;
+      this.setFadingMaterials(true);
+      this.fadingInProgress = true;
+      this.fadeTimeout = setTimeout(() => this.startFadeOut(), this.delayBeforeFade);
+    } else {
+      this.cancelFade();
+      this.setFadingMaterials(false);
+      this.visible = true;
+      this.fadingInProgress = false;
     }
   }
 
@@ -39,50 +58,53 @@ export default class FadingObject3D extends THREE.Object3D {
     return this._makeFadeOut;
   }
 
-  delayFadeOut() {
-    console.log("Preparing to fade out: ", this.name);
-
-    this.fadingInProgress = true;
-
-    if (this.fadeTimeout) {
-      clearTimeout(this.fadeTimeout);
+  setFadingMaterials(fading, progress = 1) {
+    for (const entry of this.materials) {
+      const { material, opacity, transparent, depthWrite } = entry;
+      material.opacity = opacity * progress;
+      material.transparent = fading || transparent;
+      material.depthWrite = fading ? false : depthWrite;
+      material.needsUpdate = true;
     }
-    this.fadeTimeout = setTimeout(() => {
-      this.startFadeOut();
-    }, this.delayBeforeFade);
   }
 
   startFadeOut() {
+    this.fadeTimeout = null;
     const startTime = performance.now();
-    const fadeOutStep = (currentTime) => {
-      const elapsed = currentTime - startTime;
-      const opacityDecrease = elapsed / this.fadeDuration;
-      this.material.opacity = Math.max(0, 1 - opacityDecrease);
 
-      if (this.material.opacity > 0) {
-        this.rafId = requestAnimationFrame(fadeOutStep);
+    const step = (time) => {
+      const progress = Math.max(0, 1 - (time - startTime) / this.fadeDuration);
+      this.setFadingMaterials(true, progress);
+
+      if (progress > 0) {
+        this.rafId = requestAnimationFrame(step);
       } else {
         this.completeFadeOut();
       }
     };
-    requestAnimationFrame(fadeOutStep);
-  }
-  completeFadeOut() {
-    console.log("Fade out completed: ", this.name);
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    if (this.fadeTimeout) {
-      clearTimeout(this.fadeTimeout);
-      this.fadeTimeout = null;
-    }
 
-    this.material.opacity = 0;
-    this._isVisible = false;
-    super.visible = false;
+    this.rafId = requestAnimationFrame(step);
+  }
+
+  completeFadeOut() {
+    this.cancelFade();
+    this.setFadingMaterials(false);
+    this.visible = false;
+    this.traverse((child) => {
+      child.userData?.videoElement?.pause();
+    });
     this._makeFadeOut = false;
     this.fadingInProgress = false;
   }
-}
 
+  cancelFade() {
+    if (this.fadeTimeout !== null) {
+      clearTimeout(this.fadeTimeout);
+      this.fadeTimeout = null;
+    }
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+}

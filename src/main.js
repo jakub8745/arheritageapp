@@ -15,15 +15,14 @@ let camera, scene, renderer;
 let controller;
 let reticle;
 let defaultEnvironment;
-//const device = detectAppleDevice();
 
 let hitTestSource = null;
 let hitTestSourceRequested = false;
 
 const modelPath = CONFIG.modelPath;
-const models = [];
+let hasArObjects = false;
 const newExtension = CONFIG.videoExtension;
-const videos = [];
+const POINTER_DOWN_ANGLE = (23 * Math.PI) / 180;
 
 const WS_URL = CONFIG.wsUrl;
 const ENABLE_WS = CONFIG.enableWs;
@@ -31,12 +30,7 @@ const ENABLE_WS = CONFIG.enableWs;
 let ktx2Loader;
 let ui;
 let wsManager;
-
-//
-
-//console.log(detectAppleDevice());
-
-
+const videos = [];
 
 init();
 animate();
@@ -59,8 +53,18 @@ function init() {
   scene.add(light);
   const defaultLight = light;
 
-  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(window.devicePixelRatio);
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch (error) {
+    console.error("Could not initialize WebGL:", error);
+    const statusEl = document.getElementById("status");
+    if (statusEl) {
+      statusEl.textContent = "This browser could not start WebGL. Try a supported Android browser and check that hardware acceleration is enabled.";
+      statusEl.className = "error";
+    }
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.xr.enabled = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -102,14 +106,6 @@ function init() {
 
   //
 
-  setupEnvironment(renderer, scene, CONFIG.envMapPath).then((envMap) => {
-    defaultEnvironment = envMap;
-  });
-
-  //
-
-
-  //
   reticle = new THREE.Mesh(
     new THREE.RingGeometry(0.1, 0.13, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: 0xeb008b })
@@ -135,64 +131,62 @@ function init() {
   });
 
 
-  //
-  document.addEventListener("keydown", (event) => {
-
-    if (event.key === "t") {
-      // for testing   
-
-
-
+  let environmentError = null;
+  let appLoaded = false;
+  const environmentPromise = Promise.resolve().then(() => setupEnvironment(
+    renderer,
+    scene,
+    CONFIG.envMapPath
+  )).catch((error) => {
+    console.warn("Environment map failed to load; using default lighting.", error);
+    environmentError = error;
+    if (appLoaded) {
+      ui.showStatus("Environment lighting is unavailable; continuing with default lighting.", "info");
     }
-
+    return null;
   });
 
-
-  //
-  let currentProgress = 0
-
-  function updateLoader(currentProgress) {
-    ui.updateLoader(currentProgress);
-
-    if (currentProgress >= 100) {
-      wsManager.connect();
-      console.log("Initial scene children count: ", scene.children.length);
-    }
-  }
-
-
-  loadModel(modelPath, ktx2Loader).then((loadedModels) => {
-    models.length = 0;
-    models.push(...loadedModels);
+  loadModel(modelPath, ktx2Loader, (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        ui.updateLoader((event.loaded / event.total) * 100);
+      }
+    }).then((loadedModels) => {
+    appLoaded = true;
+    hasArObjects = loadedModels.length > 0;
 
     loadedModels.forEach((c) => {
-
-
-      if (c.userData.name === "video") {
-
+      if (c.userData.name === "video" && typeof c.userData.path === "string") {
         const video = document.createElement('video');
-        let basePath = c.userData.path;
-        //
+        const basePath = resolveAssetPath(c.userData.path);
         const userAgent = navigator.userAgent || window.opera;
         const isAppleDevice = /iPhone|iPad|Macintosh/.test(userAgent) && navigator.maxTouchPoints > 0;
-        const isAndroidDevice = /Android/.test(userAgent);
-
-        switch (true) {
-          case isAppleDevice && !isAndroidDevice:
-            video.src = basePath.replace(/.\w+$/, newExtension);
-            break;
-          case isAndroidDevice:
-            video.src = basePath
-          default:
-            video.src = basePath;
-            break;
-        }
+        const preferredPath = isAppleDevice
+          ? basePath.replace(/\.[^/.]+$/, newExtension)
+          : basePath;
+        // Android WebM assets carry transparency; MP4 fallback would flatten it.
+        const fallbackPath = isAppleDevice ? basePath : null;
+        video.src = versionVideoUrl(preferredPath);
+        video.addEventListener("error", () => {
+          if (!video.dataset.triedFallback && fallbackPath && fallbackPath !== preferredPath) {
+            video.dataset.triedFallback = "true";
+            console.warn(`Video failed to load (${preferredPath}); trying ${fallbackPath}.`, video.error);
+            video.src = versionVideoUrl(fallbackPath);
+            video.load();
+            if (renderer.xr.isPresenting) {
+              video.play().catch((error) => console.warn("Could not start fallback AR video.", error));
+            }
+          } else {
+            console.error(`AR video could not be loaded: ${video.currentSrc || preferredPath}`, video.error);
+          }
+        });
 
         video.loop = true;
         video.muted = true; // required to start playing without user interaction
         video.playsInline = true; // iOS specific attribute
+        video.preload = "auto";
         video.load();
         videos.push(video);
+        c.userData.videoElement = video;
 
         // Creating the video texture
         const texture = new THREE.VideoTexture(video);
@@ -205,31 +199,33 @@ function init() {
 
       }
 
-      c.material.depthWrite = true;
-
       const fadingModel = new FadingObject3D(c);
-
-      fadingModel.scale.setScalar(1);
-
       c.name = "";
-
-      fadingModel.visible = false
-      fadingModel.add(c);
-
+      fadingModel.visible = false;
       scene.add(fadingModel);
-
-
-      console.log("currentProgress: ", currentProgress);
-      currentProgress += 100 / models.length;
-      updateLoader(currentProgress);
-
-
     });
 
-  }).catch(error => {
+    ui.updateLoader(100);
+    ui.completeLoading();
+    if (environmentError) {
+      ui.showStatus("Environment lighting is unavailable; continuing with default lighting.", "info");
+    } else {
+      environmentPromise.then((envMap) => {
+        defaultEnvironment = envMap;
+      });
+    }
+    if (loadedModels.length === 0) {
+      ui.showStatus("No AR objects were found in the model.", "error");
+    }
+    wsManager.connect();
+  }).catch((error) => {
     console.error("Failed to load models:", error);
-    ui.showStatus("Failed to load AR assets. You can still enter AR, but content may be missing.", "error");
-    ui.ensureXRButton();
+    const reason = error instanceof Error && error.message
+      ? ` (${error.message})`
+      : "";
+    ui.showStatus(`AR model failed to load${reason}. Check your connection and reload the page.`, "error");
+    ui.updateLoader(100);
+    ui.completeLoading({ hideMessage: false });
     wsManager.connect();
   });
 
@@ -238,7 +234,10 @@ function init() {
 }
 
 function handleWsMessage(data) {
-  console.log("message received: ", data);
+  if (!data || typeof data !== "object" || typeof data.type !== "string") {
+    console.warn("Ignoring invalid WebSocket message.");
+    return;
+  }
 
   switch (data.type) {
     case "pong":
@@ -261,7 +260,7 @@ function handleWsMessage(data) {
 }
 
 //
-function onSelect(event) {
+function onSelect() {
 
   const session = renderer.xr.getSession();
   const referenceSpace = renderer.xr.getReferenceSpace();
@@ -279,10 +278,7 @@ function onSelect(event) {
       const hitTestResult = hitTestResults[0];
       const pose = hitTestResult.getPose(referenceSpace);
 
-      if (pose && pose.transform && pose.transform.matrix) {
-        let objectHandled = false; // Flag to ensure only one object is handled
-
-        // Usage example
+      if (pose?.transform?.matrix) {
         const obj = getRandomInvisibleObject(scene);
 
         if (!obj) {
@@ -297,14 +293,15 @@ function onSelect(event) {
 
         // Calculate the direction vector from the mesh to the camera, ignoring the y component
         const direction = new THREE.Vector3().subVectors(camera.position, obj.position);
-        direction.y = 0;  // Remove vertical component
-        direction.normalize();
-
-        // Create a quaternion from the direction vector
-        const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
-
-        // Apply quaternion to mesh to align with the camera horizontally
-        obj.quaternion.copy(quaternion);
+        direction.y = 0;
+        if (direction.lengthSq() > 1e-6) {
+          direction.normalize();
+          const quaternion = new THREE.Quaternion().setFromUnitVectors(
+            new THREE.Vector3(0, 0, 1),
+            direction
+          );
+          obj.quaternion.copy(quaternion);
+        }
 
         if (Math.abs(obj.position.y) < 1e-5) {
 
@@ -353,6 +350,7 @@ function onSelect(event) {
 
 
         obj.makeFadeOut = true;
+        playVideosInObject(obj);
 
         const data = {
 
@@ -376,12 +374,18 @@ function onSelect(event) {
         }
 
 
-        // })
-        /////
-
-        objectHandled = true;
-
       }
+    }
+  });
+}
+
+function playVideosInObject(object) {
+  object.traverse((child) => {
+    const video = child.userData?.videoElement;
+    if (video && video.paused) {
+      video.play().catch((error) => {
+        console.warn("Could not start an AR video.", error);
+      });
     }
   });
 }
@@ -389,8 +393,8 @@ function onSelect(event) {
 function startAllVideos() {
   videos.forEach((video) => {
     if (video.paused) {
-      video.play().catch(() => {
-        // Autoplay may be blocked until a user gesture; keep silent.
+      video.play().catch((error) => {
+        console.warn("Could not start an AR video.", error);
       });
     }
   });
@@ -420,36 +424,18 @@ function getRandomInvisibleObject(scene) {
 
 //
 
-// Assuming 'scene' is your Three.js Scene object and 'data' is the message received from WebSocket
 function addObjToScene(data) {
-
-  console.log("data received in addObjToScene: ", data);
-  // Find the object in the scene
-  const object = scene.getObjectByName(data.name);
-
-  if (object) {
-    // Update position
-    object.position.set(...data.data.position);
-
-    // Update quaternion
-    object.quaternion.set(...data.data.quaternion);
-
-    // Update scale
-    object.scale.set(...data.data.scale);
-
-    //
-    object.lookAt(camera.position);
-
-
-    object.makeFadeOut = true;
-
-    console.log(`Object ${data.name} updated`);
-
-  } else {
-
-    console.log(`Object ${data.name} not found in the scene`);
-
+  const transform = data?.data;
+  if (typeof data.name !== "string" || !isValidTransform(transform)) {
+    console.warn("Ignoring invalid object placement message.");
+    return;
   }
+  const object = scene.getObjectByName(data.name);
+  if (!(object instanceof FadingObject3D)) return;
+
+  applyTransform(object, transform);
+  object.makeFadeOut = true;
+  playVideosInObject(object);
 }
 //
 
@@ -476,27 +462,51 @@ function handleRequestSceneUpdate() {
 }
 
 function handleUpdateScene(data) {
+  const objects = data?.data?.objects ?? data?.objects;
+  if (!Array.isArray(objects)) {
+    console.warn("Ignoring invalid scene update message.");
+    return;
+  }
 
-  console.log("data received in handleUpdateScene: ", data);
-
-  // Update local scene based on the received data
-  data.data.objects.forEach(objData => {
-
-    const obj = scene.getObjectByName(objData.name);
-
-    if (obj) {
-      obj.position.set(...objData.data.position);
-      obj.quaternion.set(...objData.data.quaternion);
-      obj.scale.set(...objData.data.scale);
-
-      obj.makeFadeOut = true;
-
-    } else {
-
-      console.log(`Object ${objData.name} not found in the scene.`);
-
-    }
+  objects.forEach((entry) => {
+    if (!entry || typeof entry.name !== "string" || !isValidTransform(entry.data)) return;
+    const object = scene.getObjectByName(entry.name);
+    if (!(object instanceof FadingObject3D)) return;
+    applyTransform(object, entry.data);
+    object.makeFadeOut = true;
+    playVideosInObject(object);
   });
+}
+
+function isValidTransform(transform) {
+  return Array.isArray(transform?.position)
+    && transform.position.length === 3
+    && transform.position.every(Number.isFinite)
+    && Array.isArray(transform?.quaternion)
+    && transform.quaternion.length === 4
+    && transform.quaternion.every(Number.isFinite)
+    && Array.isArray(transform?.scale)
+    && transform.scale.length === 3
+    && transform.scale.every(Number.isFinite);
+}
+
+function applyTransform(object, transform) {
+  object.position.fromArray(transform.position);
+  object.quaternion.fromArray(transform.quaternion);
+  object.scale.fromArray(transform.scale);
+}
+
+function resolveAssetPath(path) {
+  const baseUrl = import.meta.env.BASE_URL || "/";
+  if (path.startsWith("/") && !path.startsWith(baseUrl)) {
+    return `${baseUrl}${path.slice(1)}`;
+  }
+  return path;
+}
+
+function versionVideoUrl(path) {
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}v=compressed-20260927`;
 }
 
 //
@@ -512,10 +522,16 @@ function onWindowResize() {
 
 
 function animate() {
+  if (!renderer) return;
 
   renderer.setAnimationLoop(render);
   renderer.xr.addEventListener("sessionstart", () => {
+    wsManager.setShouldReconnect(true);
+    wsManager.connect();
     startAllVideos();
+  });
+  renderer.xr.addEventListener("sessionend", () => {
+    videos.forEach((video) => video.pause());
   });
 
 }
@@ -526,17 +542,37 @@ function render(timestamp, frame) {
 
     const referenceSpace = renderer.xr.getReferenceSpace();
     const session = renderer.xr.getSession();
+    if (!session || !referenceSpace) return;
 
     if (hitTestSourceRequested === false) {
-      session.requestReferenceSpace("viewer").then(function (referenceSpace) {
-        session
-          .requestHitTestSource({ space: referenceSpace })
-          .then(function (source) {
-            hitTestSource = source;
-          });
-      });
+      const pointerRay = new XRRay(
+        { x: 0, y: 0, z: 0, w: 1 },
+        {
+          x: 0,
+          y: -Math.sin(POINTER_DOWN_ANGLE),
+          z: -Math.cos(POINTER_DOWN_ANGLE),
+          w: 0,
+        }
+      );
 
-      session.addEventListener("end", function () {
+      session.requestReferenceSpace("viewer")
+        .then((viewerSpace) => session.requestHitTestSource({
+          space: viewerSpace,
+          offsetRay: pointerRay,
+        }))
+        .then((source) => {
+          if (renderer.xr.getSession() === session) {
+            hitTestSource = source;
+          } else {
+            source.cancel();
+          }
+        })
+        .catch((error) => {
+          console.error("Could not start AR surface detection:", error);
+          ui.showStatus("Surface detection is unavailable. Please exit and restart AR.", "error");
+        });
+
+      session.addEventListener("end", () => {
         hitTestSourceRequested = false;
         hitTestSource = null;
         if (ENABLE_WS) {
@@ -557,10 +593,15 @@ function render(timestamp, frame) {
 
         reticle.visible = true;
 
-        if (!models || !models[0]) {
+        if (!hasArObjects) {
           reticle.visible = false;
         }
-        reticle.matrix.fromArray(hit.getPose(referenceSpace).transform.matrix);
+        const pose = hit.getPose(referenceSpace);
+        if (pose?.transform?.matrix) {
+          reticle.matrix.fromArray(pose.transform.matrix);
+        } else {
+          reticle.visible = false;
+        }
       } else {
         reticle.visible = false;
       }
@@ -572,19 +613,4 @@ function render(timestamp, frame) {
 
 
   renderer.render(scene, camera);
-}
-
-
-function detectAppleDevice() {
-
-  const ua = navigator.userAgent;
-
-  if (/iPhone/i.test(ua)) {
-    return 'iPhone';
-  } else if (/iPad/i.test(ua)) {
-    return 'iPhone';
-  } else {
-    return 'Not an iPhone or iPad';
-  }
-
 }

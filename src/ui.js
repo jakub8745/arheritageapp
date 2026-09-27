@@ -29,20 +29,14 @@ export function createUi(renderer) {
 
   function updateLoader(progress) {
     if (!progressBarEl) return;
-    const progressContainer = document.getElementById("progressContainer");
-    const clampedProgress = Math.min(100, Math.max(0, progress));
+    const clampedProgress = Math.min(100, Math.max(0, Number(progress) || 0));
     progressBarEl.style.width = clampedProgress + "%";
+  }
 
-    if (clampedProgress >= 100) {
-      if (progressContainer) {
-        progressContainer.style.transition = "opacity 3s ease";
-        progressContainer.style.opacity = 0;
-      }
-      ensureXRButton();
-      hideStatus();
-    } else {
-      progressBarEl.style.display = "block";
-    }
+  function completeLoading({ hideMessage = true } = {}) {
+    document.getElementById("progressContainer")?.classList.add("is-complete");
+    ensureXRButton();
+    if (hideMessage) hideStatus();
   }
 
   return {
@@ -50,5 +44,6 @@ export function createUi(renderer) {
     hideStatus,
     showStatus,
     updateLoader,
+    completeLoading,
   };
 }

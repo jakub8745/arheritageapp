@@ -12,71 +12,74 @@ export function createWebSocketManager({
   let reconnectAttempts = 0;
   let shouldReconnect = true;
 
-  function cleanupTimers() {
-    if (pingIntervalId) {
-      clearInterval(pingIntervalId);
-      pingIntervalId = null;
-    }
-    if (reconnectTimeoutId) {
-      clearTimeout(reconnectTimeoutId);
+  function clearTimers() {
+    clearInterval(pingIntervalId);
+    clearTimeout(reconnectTimeoutId);
+    pingIntervalId = null;
+    reconnectTimeoutId = null;
+  }
+
+  function scheduleReconnect() {
+    if (!shouldReconnect || !enabled || reconnectTimeoutId !== null) return;
+    const delay = Math.min(30000, 1000 * 2 ** reconnectAttempts);
+    reconnectAttempts += 1;
+    reconnectTimeoutId = setTimeout(() => {
       reconnectTimeoutId = null;
-    }
+      connect();
+    }, delay);
   }
 
   function connect() {
     if (!enabled) return;
+    if (ws && ws.readyState !== WebSocket.CLOSED) return;
 
-    if (ws) {
-      try {
-        ws.close();
-      } catch (_) {
-        // Best-effort cleanup.
-      }
+    clearTimeout(reconnectTimeoutId);
+    reconnectTimeoutId = null;
+
+    let connection;
+    try {
+      connection = new WebSocket(url);
+    } catch (error) {
+      onError?.(error);
+      scheduleReconnect();
+      return;
     }
+    ws = connection;
 
-    cleanupTimers();
-    ws = new WebSocket(url);
-
-    ws.onopen = () => {
+    connection.onopen = () => {
+      if (connection !== ws) return;
       reconnectAttempts = 0;
-      ws.send(JSON.stringify({ type: "hello" }));
+      connection.send(JSON.stringify({ type: "hello" }));
       pingIntervalId = setInterval(() => {
-        ws.send(JSON.stringify({ type: "ping" }));
+        if (connection.readyState === WebSocket.OPEN) {
+          connection.send(JSON.stringify({ type: "ping" }));
+        }
       }, 20000);
-      if (onOpen) onOpen();
+      onOpen?.();
     };
 
-    ws.onerror = (error) => {
-      if (onError) onError(error);
+    connection.onerror = (error) => onError?.(error);
+
+    connection.onclose = () => {
+      if (connection !== ws) return;
+      clearInterval(pingIntervalId);
+      pingIntervalId = null;
+      ws = null;
+      onClose?.();
+      scheduleReconnect();
     };
 
-    ws.onclose = () => {
-      cleanupTimers();
-      if (onClose) onClose();
-
-      if (shouldReconnect && enabled) {
-        const delay = Math.min(30000, 1000 * Math.pow(2, reconnectAttempts));
-        reconnectAttempts += 1;
-        reconnectTimeoutId = setTimeout(() => {
-          connect();
-        }, delay);
-      }
-    };
-
-    ws.onmessage = (event) => {
+    connection.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
-        if (onMessage) onMessage(data);
-      } catch (_) {
-        // Ignore malformed messages.
+        onMessage?.(JSON.parse(event.data));
+      } catch (error) {
+        onError?.(error);
       }
     };
   }
 
   function sendJson(payload) {
-    if (!enabled || !ws || ws.readyState !== WebSocket.OPEN) {
-      return false;
-    }
+    if (!enabled || !ws || ws.readyState !== WebSocket.OPEN) return false;
     ws.send(JSON.stringify(payload));
     return true;
   }
@@ -86,25 +89,17 @@ export function createWebSocketManager({
   }
 
   function setShouldReconnect(value) {
-    shouldReconnect = value;
-  }
-
-  function close() {
-    cleanupTimers();
-    if (ws) {
-      try {
-        ws.close();
-      } catch (_) {
-        // Best-effort cleanup.
-      }
+    shouldReconnect = Boolean(value);
+    if (!shouldReconnect) {
+      clearTimeout(reconnectTimeoutId);
+      reconnectTimeoutId = null;
     }
   }
 
-  return {
-    connect,
-    sendJson,
-    getReadyState,
-    setShouldReconnect,
-    close,
-  };
+  function close() {
+    clearTimers();
+    if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
+  }
+
+  return { connect, sendJson, getReadyState, setShouldReconnect, close };
 }

@@ -3,7 +3,7 @@ const baseUrl = import.meta.env.BASE_URL || "/";
 export const CONFIG = {
   modelPath:
     import.meta.env.VITE_MODEL_PATH ||
-    `${baseUrl}models/modelsARtour.glb`,
+    `${baseUrl}models/modelsARtour.glb?v=exact-uv-20260927`,
   envMapPath:
     import.meta.env.VITE_ENV_MAP_PATH ||
     `${baseUrl}textures/equirectangular/royal_esplanade_1k.hdr`,
